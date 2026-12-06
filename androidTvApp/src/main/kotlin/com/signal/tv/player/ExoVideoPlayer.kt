@@ -342,7 +342,7 @@ class ExoVideoPlayer(private val context: Context) : VideoPlayer {
                 val b = bytesIn.get()
                 if (b != quietBytes) { quietBytes = b; quietSince = t }
                 else if (t - quietSince >= SILENT_RECONNECT_MS) {
-                    log("Stall: nothing from the provider for ${seconds(t - quietSince)}, reconnecting (${network()})")
+                    log("Stall: nothing from the provider for ${seconds(t - quietSince)}, reconnecting (${network()}; ${memory()})")
                     request?.let(::start)
                     return
                 }
@@ -371,7 +371,7 @@ class ExoVideoPlayer(private val context: Context) : VideoPlayer {
             // Not for channels zapped through: a minute's play, or a stall.
             if (label != null && (playedMs >= 60_000 || count > 0)) {
                 log("Playback: ${label} played ${seconds(playedMs)}, $count stall${if (count == 1) "" else "s"}" +
-                    "${if (count > 0) " (${seconds(stalledMs)} in all)" else ""}, average download ${mbps(bytesIn.get() - bytesAtStart, playedMs + stalledMs)} (${network()})")
+                    "${if (count > 0) " (${seconds(stalledMs)} in all)" else ""}, average download ${mbps(bytesIn.get() - bytesAtStart, playedMs + stalledMs)} (${network()}; ${memory()})")
             }
             label = null
             playingSince = 0L; playedMs = 0L; stallStartedAt = 0L; count = 0; stalledMs = 0L
@@ -398,7 +398,7 @@ class ExoVideoPlayer(private val context: Context) : VideoPlayer {
                     count++
                     stallStartedAt = t
                     bytesAtStall = bytesIn.get()
-                    log("Stall: buffering ${seconds(playedMs)} into ${label}, download ${rate(10_000)} over 10 s, ${rate(60_000)} over 60 s (${network()})")
+                    log("Stall: buffering ${seconds(playedMs)} into ${label}, download ${rate(10_000)} over 10 s, ${rate(60_000)} over 60 s (${network()}; ${memory()})")
                     if (live) {
                         quietBytes = bytesAtStall
                         quietSince = t
@@ -407,7 +407,7 @@ class ExoVideoPlayer(private val context: Context) : VideoPlayer {
                 }
                 Player.STATE_ENDED -> if (live) {
                     if (playingSince != 0L) { playedMs += t - playingSince; playingSince = 0L }
-                    log("Stall: the provider ended the stream after ${seconds(playedMs)}, reconnecting (${network()})")
+                    log("Stall: the provider ended the stream after ${seconds(playedMs)}, reconnecting (${network()}; ${memory()})")
                 }
             }
         }
@@ -421,6 +421,9 @@ class ExoVideoPlayer(private val context: Context) : VideoPlayer {
 
         private fun mbps(bytes: Long, ms: Long) = if (ms <= 0) "unknown" else "%.1f Mbps".format(bytes * 8.0 / ms / 1000)
         private fun seconds(ms: Long) = if (ms < 60_000) "%.1f s".format(ms / 1000.0) else "${ms / 60_000} min ${ms % 60_000 / 1000} s"
+
+        /** The app's and the device's memory, to see whether stalls follow it (com.signal.tv.MemoryStats). */
+        fun memory(): String = com.signal.tv.MemoryStats.summary(context)
 
         /** The connection, and on Wi-Fi its band, signal and link speed. */
         fun network(): String = runCatching {
