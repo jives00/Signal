@@ -254,7 +254,7 @@ class AppController(val platform: Platform, val log: Log) {
             // Sources from before milestone 2 get their guides here too.
             sources.all().forEach { epg.ensureForSource(it) }
             // The NAS build first when paired; the device builds its own only when that gives nothing (PLAN §6).
-            if (installNasGuide() == null && guideIsStale()) rebuildGuide()
+            updateGuide(GuideCheck.LAUNCH)
         }
         // Hidden movie and series categories (PLAN §4.3.6 → Categories): titles cached before the filter
         // arrived, or before it changed, are dropped now. A category it shows again needs its source
@@ -311,11 +311,14 @@ class AppController(val platform: Platform, val log: Log) {
         }
         // ...and whenever the NAS says something changed.
         scope.launch { followEvents() }
-        // A NAS build that lands while the app is open (the nightly run, or new inputs) is picked up.
+        // A NAS build that lands while the app is open (the nightly run, or new inputs) is picked up,
+        // and a NAS that stops answering while the app stays open doesn't leave the guide to run out:
+        // the check notices it, and a stale guide is built here (2026-12-05, Parents Basement).
         scope.launch {
             while (true) {
                 delay(NAS_GUIDE_CHECK_MS)
-                if (nas.isPaired && !guideBuilding) installNasGuide()
+                if (nas.isPaired) nas.check()
+                if (!guideBuilding) updateGuide(GuideCheck.TIMER)
             }
         }
         // The profile's release channel (PLAN §4.3.15 → Release channels): stable only unless set to all.
@@ -349,12 +352,6 @@ class AppController(val platform: Platform, val log: Log) {
         sources.active().filter { now - it.lastRefreshedAt > day }.forEach { refresh(it.id) }
     }
 
-    /** No guide yet, or one more than 24 hours old (PLAN §6: "the app refreshes from the sources itself"). */
-    private fun guideIsStale(): Boolean {
-        val built = guideStore.builtAt() ?: return true
-        return Clock.System.now().toEpochMilliseconds() - built > 24 * 60 * 60_000L
-    }
-
     /**
      * Builds the guide on this device from every enabled EPG source, and swaps it in (PLAN §6). The
      * NAS build arrives in milestone 3. Returns false when nothing could be built and the old guide stays.
@@ -386,6 +383,25 @@ class AppController(val platform: Platform, val log: Log) {
 
     // ---- The NAS guide (PLAN §5.2, §6) ---------------------------------------------------------
 
+    enum class GuideCheck { LAUNCH, SYNC, TIMER, FOREGROUND }
+
+    /** When this device last started its own build because the NAS had none ([updateGuide]). */
+    private var deviceBuildTriedAt = 0L
+
+    /**
+     * The NAS's build when it has one; otherwise, once the guide is over a day old, a build on this
+     * device (PLAN §6). Every check falls back, not just launch: a TV whose app stays open for days
+     * while the NAS is out of reach would otherwise keep its guide until it runs out of programs.
+     */
+    private suspend fun updateGuide(check: GuideCheck) {
+        if (installNasGuide() != null) return
+        val now = Clock.System.now().toEpochMilliseconds()
+        if (!buildGuideHere(check, guideStore.builtAt(), now, deviceBuildTriedAt, inBackground)) return
+        deviceBuildTriedAt = now
+        log.info("Guide: no NAS build to install (NAS ${nas.status.value::class.simpleName}), building on this device")
+        rebuildGuide()
+    }
+
     // ---- Settings sync (PLAN §5.5, §9.2) ------------------------------------------------------
 
     /**
@@ -410,9 +426,7 @@ class AppController(val platform: Platform, val log: Log) {
             navigator.resetTo(Route.Home)
         }
         if (report.profileChanged && navigator.current != Route.Setup) navigator.resetTo(Route.Home)
-        if (report.epgChanged || report.sourcesToRefresh.isNotEmpty()) scope.launch {
-            if (installNasGuide() == null && guideIsStale()) rebuildGuide()
-        }
+        if (report.epgChanged || report.sourcesToRefresh.isNotEmpty()) scope.launch { updateGuide(GuideCheck.SYNC) }
         // Connected, so the VOD index too (PLAN §4.3.12); an unchanged one costs a few bytes.
         scope.launch { syncVod() }
         return true
@@ -1514,7 +1528,7 @@ class AppController(val platform: Platform, val log: Log) {
             nas.check()
             // Still connected, so the status collector won't fire: sync on resume here (PLAN §9.2).
             if (wasConnected && nas.status.value is com.signal.nas.NasConnection.Status.Connected) syncNow()
-            if (nas.isPaired && !guideBuilding) installNasGuide()
+            if (!guideBuilding) updateGuide(GuideCheck.FOREGROUND)
         }
         scope.launch { platform.updater?.check() }
     }
@@ -1525,6 +1539,25 @@ class AppController(val platform: Platform, val log: Log) {
         /** A NAS guide older than this is ignored, and the device builds its own: the nightly run must have stopped. */
         const val NAS_GUIDE_MAX_AGE_MS = 36 * 60 * 60_000L
         const val NAS_GUIDE_CHECK_MS = 30 * 60_000L
+        /** A guide this old is rebuilt here when the NAS has none to give (PLAN §6: "the app refreshes from the sources itself"). */
+        const val GUIDE_STALE_MS = 24 * 60 * 60_000L
+        /** After a try here, the timer and foreground checks wait this long: EPG sources that failed aren't fetched every half hour. */
+        const val DEVICE_BUILD_RETRY_MS = 3 * 60 * 60_000L
+
+        /**
+         * Whether a guide check that got nothing from the NAS builds on this device: only for a missing
+         * or stale guide. Launch and sync always may; the timer and foreground wait [DEVICE_BUILD_RETRY_MS]
+         * after the last try, and the timer never builds in the background, since the return to the
+         * foreground checks anyway.
+         */
+        fun buildGuideHere(check: GuideCheck, builtAt: Long?, now: Long, lastTriedAt: Long, background: Boolean): Boolean {
+            if (builtAt != null && now - builtAt <= GUIDE_STALE_MS) return false
+            return when (check) {
+                GuideCheck.LAUNCH, GuideCheck.SYNC -> true
+                GuideCheck.TIMER -> !background && now - lastTriedAt >= DEVICE_BUILD_RETRY_MS
+                GuideCheck.FOREGROUND -> now - lastTriedAt >= DEVICE_BUILD_RETRY_MS
+            }
+        }
         /** A refresh writes the catalog source by source: carry-over waits for it to settle. */
         const val CARRY_OVER_DEBOUNCE_MS = 5_000L
         /** Channels a voice command looks through: enough that an exact name behind favorites' prefix matches is still seen. */

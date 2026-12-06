@@ -136,6 +136,7 @@ class NasConnection(
         if (!isPaired) { _status.value = Status.NotPaired; return }
         if (_status.value !is Status.Connected) _status.value = Status.Checking
         val response = call { base -> http.get(base + NasPaths.ME) { asDevice() } }
+        val before = _status.value
         _status.value = when {
             response == null -> Status.Unreachable
             response.status == HttpStatusCode.Unauthorized -> {
@@ -150,6 +151,13 @@ class NasConnection(
             } ?: Status.Unreachable
             // Answering, but not ready (the database is still connecting): keep the key, try later.
             else -> Status.Unreachable
+        }
+        // Only changes, so a NAS that's out of reach for days shows up in Send logs once each way.
+        val after = _status.value
+        if (after is Status.Unreachable && before !is Status.Unreachable) {
+            log.warn("NAS: unreachable at the home address and over Tailscale" + (response?.let { " (answered ${it.status.value})" } ?: ""))
+        } else if (after is Status.Connected && (before !is Status.Connected || before.via != after.via)) {
+            log.info("NAS: connected over ${after.via.label}")
         }
     }
 
