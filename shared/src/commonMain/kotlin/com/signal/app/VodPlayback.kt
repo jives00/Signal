@@ -76,7 +76,7 @@ class VodPlayback(
         val start = if (fromStart) 0 else watch.current().positions[key]?.positionMs ?: 0
         if (fromStart) watch.clearPosition(key)
         val own = sources.byId(item.sourceId) ?: return
-        val login = accounts?.pickLogin(own) ?: own.logins.first()
+        val login = accounts?.pickLogin(own, backups = false) ?: own.logins.first()
         val source = own.withLogin(login)
         val url = StreamUrls.movie(source, item, detail?.containerExt)
         val title = VodRepository.displayName(item)
@@ -89,7 +89,7 @@ class VodPlayback(
         val start = if (fromStart) 0 else watch.current().positions[key]?.positionMs ?: 0
         if (fromStart) watch.clearPosition(key)
         val own = sources.byId(series.sourceId) ?: return
-        val login = accounts?.pickLogin(own) ?: own.logins.first()
+        val login = accounts?.pickLogin(own, backups = false) ?: own.logins.first()
         val source = own.withLogin(login)
         val now = Now(series, key, VodRepository.displayName(series), "${episode.code} · ${episode.title}", episode, detail, seriesKey)
         start(now, StreamUrls.episode(source, episode), source.headers, start, NowPlaying(own.id, login.id, PlayKind.EPISODE, series.id, now.title, now.subtitle))

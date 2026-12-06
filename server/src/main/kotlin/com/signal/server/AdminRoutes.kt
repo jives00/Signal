@@ -82,7 +82,7 @@ data class SourceForm(
 )
 
 /** Provider accounts (PLAN §9.1): one login to the source's server. No [id] is a new one; an empty [password] keeps the stored one. */
-@Serializable data class AccountForm(val id: String? = null, val name: String, val username: String, val password: String = "")
+@Serializable data class AccountForm(val id: String? = null, val name: String, val username: String, val password: String = "", val backup: Boolean = false)
 @Serializable data class AccountsForm(val accounts: List<AccountForm>)
 @Serializable data class EpgForm(val name: String? = null, val url: String? = null, val enabled: Boolean? = null, val timeShiftMinutes: Int? = null)
 @Serializable data class EnabledRequest(val enabled: Boolean)
@@ -107,6 +107,8 @@ data class SourceView(
 @Serializable data class AccountView(
     val id: String, val name: String, val username: String,
     val providerConnections: Int? = null, val expiresAt: Long? = null, val status: String? = null,
+    /** Backup only (PLAN §9.1 → Backup logins): another profile's own login, lent to this source. */
+    val backup: Boolean = false,
 )
 
 @Serializable
@@ -670,7 +672,7 @@ private suspend fun sourceViews(companion: Companion, view: AdminView): List<Sou
             st?.lastRefreshedAt ?: 0, st?.lastError, st?.streams ?: 0, companion.catalog.refreshing == s.id,
             st?.providerConnections, st?.expiresAt, view.hiddenSourcesByProfile.filterValues { s.id in it }.keys.sorted(),
             companion.catalog.accounts(s.id).let { checked ->
-                s.accounts.map { a -> checked[a.id].let { c -> AccountView(a.id, a.name, a.username, c?.providerConnections, c?.expiresAt, c?.status) } }
+                s.accounts.map { a -> checked[a.id].let { c -> AccountView(a.id, a.name, a.username, c?.providerConnections, c?.expiresAt, c?.status, a.backup) } }
             },
         )
     }

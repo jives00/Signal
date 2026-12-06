@@ -406,6 +406,24 @@ class NasConnection(
         return response.status.isSuccess()
     }
 
+    /**
+     * Backup logins (PLAN §9.1): whether anything else plays through [accountId]'s account of [sourceId]
+     * now, by the companion's count. Null when it can't say (unpaired, out of reach, or an older
+     * companion), which a caller treats as in use.
+     */
+    suspend fun loginInUse(sourceId: String, accountId: String): Boolean? {
+        if (!isPaired) return null
+        val response = call { base ->
+            http.get(base + NasPaths.LOGIN_IN_USE) {
+                asDevice()
+                url.parameters.append("source", sourceId)
+                url.parameters.append("account", accountId)
+            }
+        } ?: return null
+        if (!response.status.isSuccess()) return null
+        return runCatching { json.decodeFromString<LoginUse>(response.bodyAsText()).inUse }.getOrNull()
+    }
+
     /** What this device plays from a source, for the dashboard. True when the companion took it. */
     suspend fun reportPlaying(playing: NowPlaying): Boolean {
         if (!isPaired) return false

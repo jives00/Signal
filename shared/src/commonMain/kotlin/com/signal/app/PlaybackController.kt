@@ -92,6 +92,9 @@ class PlaybackController(
                     val playing = _current.value ?: return@collect
                     val on = login ?: return@collect
                     val source = sources.byId(playing.stream.sourceId)?.takeIf { it.logins.size > 1 } ?: return@collect
+                    // A borrowed backup login that drops, with its owner now on it, goes back. Without the
+                    // companion's word it goes back too; if the owner shows up later, its reclaim event catches it.
+                    if (on.backup && accounts.ownerOn(source, on) != false) return@collect giveBack(playing, source, on)
                     val next = accounts.afterDrop(source, on) ?: return@collect
                     // A zap or a new tune while the provider answered wins.
                     if (_current.value?.key != playing.key || startedUrl != ended.url || starting?.isActive == true) return@collect
@@ -228,6 +231,39 @@ class PlaybackController(
         player.selectSubtitleTrack(trackId)
         val lang = trackId?.let { id -> player.state.value.subtitleTracks.firstOrNull { it.id == id }?.language ?: id }
         scope.launch { channels.rememberSubtitle(channel, lang ?: "off") }
+    }
+
+    /**
+     * Backup logins (PLAN §9.1): the companion says the owner of [accountId], a backup login of [sourceId],
+     * started playing on it. If this device is playing through it, it gives it back.
+     */
+    fun reclaim(sourceId: String, accountId: String) {
+        val playing = _current.value ?: return
+        val on = login ?: return
+        if (playing.stream.sourceId != sourceId || on.id != accountId || !on.backup) return
+        if (player.state.value.status == com.signal.player.PlaybackState.Status.IDLE) return
+        val url = startedUrl
+        scope.launch {
+            val source = sources.byId(sourceId) ?: return@launch
+            if (_current.value?.key != playing.key || startedUrl != url || login?.id != accountId) return@launch
+            giveBack(playing, source, on)
+        }
+    }
+
+    /** Moves [playing] off the backup login [on] to a free login of the source's own, or stops with the reason. */
+    private suspend fun giveBack(playing: Channel, source: com.signal.model.Source, on: SourceAccount) {
+        val accounts = accounts ?: return
+        val url = startedUrl
+        val next = accounts.reclaimed(source, on)
+        // A zap or a new tune while the provider answered wins.
+        if (_current.value?.key != playing.key || startedUrl != url || starting?.isActive == true) return
+        if (next != null) {
+            starting = scope.launch { start(playing, next) }
+            return
+        }
+        // Not through failover: this isn't the stream failing, and another source's stream would be no fairer.
+        startedUrl = null
+        player.fail(com.signal.player.PlaybackError(com.signal.player.PlaybackError.Kind.RECLAIMED))
     }
 
     /** Leaving a page with a player stops it (PLAN §4.3.1 → "Leaving Home stops the preview"). */

@@ -107,6 +107,7 @@ class Companion(
     }
     /** Who uses each source right now, for the dashboard (source-activity.md). */
     val activity = SourceActivity()
+    val claims by lazy { LoginClaims(this) }
     val guide by lazy {
         val dir = File(config.dataDir, "guide")
         if (lightGuide) GuideBuilds(dir, http, games = null, demoChannels = 50) else GuideBuilds(dir, http)

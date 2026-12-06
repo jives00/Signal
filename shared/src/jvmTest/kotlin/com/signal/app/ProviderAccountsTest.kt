@@ -165,4 +165,73 @@ class ProviderAccountsTest {
         assertEquals(source.accounts, back.accounts)
         assertNull(SyncFields.source(source.copy(accounts = emptyList()), 1)[SyncFields.ACCOUNTS]?.takeIf { it !is kotlinx.serialization.json.JsonNull })
     }
+
+    // ---- Backup logins (PLAN §9.1) ----
+
+    /** The companion's answer per username: true in use, false free, missing can't say. */
+    private val companionSays = HashMap<String, Boolean>()
+    private val withBackup = source.copy(accounts = listOf(SourceAccount("a2", "Parents 2", "second", "p2"), SourceAccount("h", "Home", "home", "ph", backup = true)))
+    private fun backupAccounts(lines: MutableList<String> = ArrayList()) = ProviderAccounts(settings, Log { _, m -> lines += m }, state, scope, check = { s ->
+        inUse[s.username]?.let { XtreamParser.AccountInfo(true, "Active", 1, it, null) }
+    }, now = { clock }, inUse = { s, login -> companionSays[s.withLogin(login).username] })
+
+    @Test fun aBackupLoginIsBorrowedLastAndOnlyWhenTheCompanionSeesItFree(): Unit = runBlocking {
+        val a = backupAccounts()
+        inUse += mapOf("main" to 1, "second" to 0, "home" to 0)
+        companionSays["home"] = false
+        assertEquals("second", a.pick(withBackup).username)
+        clock += ProviderAccounts.HOLD_MS + 1
+        inUse["second"] = 1
+        assertEquals("home", a.pick(withBackup).username)
+    }
+
+    @Test fun aBackupLoginIsntBorrowedOnTheProvidersWordAlone(): Unit = runBlocking {
+        val a = backupAccounts()
+        // The provider said 0/1 while the owner played on it (2026-12-06).
+        inUse += mapOf("main" to 1, "second" to 1, "home" to 0)
+        companionSays["home"] = true
+        assertEquals("main", a.pick(withBackup).username)
+        clock += ProviderAccounts.HOLD_MS + 1
+        companionSays.remove("home")
+        assertEquals("main", a.pick(withBackup).username)
+    }
+
+    @Test fun onDemandNeverBorrowsABackupLogin(): Unit = runBlocking {
+        val a = backupAccounts()
+        inUse += mapOf("main" to 1, "second" to 1, "home" to 0)
+        companionSays["home"] = false
+        assertEquals("main", a.pickLogin(withBackup, backups = false).id)
+    }
+
+    @Test fun aHeldBackupLoginIsLetGoOnceItsOwnerIsOnIt(): Unit = runBlocking {
+        val a = backupAccounts()
+        inUse += mapOf("main" to 1, "second" to 1, "home" to 0)
+        companionSays["home"] = false
+        assertEquals("h", a.pickLogin(withBackup).id)
+        // A zap within the hold keeps it while the owner is away...
+        assertEquals("h", a.pickLogin(withBackup).id)
+        // ...but not once the owner is on it.
+        companionSays["home"] = true
+        assertEquals(SourceAccount.MAIN, a.pickLogin(withBackup).id)
+    }
+
+    @Test fun aReclaimedBackupMovesToAFreeOwnLoginOrStops(): Unit = runBlocking {
+        val lines = ArrayList<String>()
+        val a = backupAccounts(lines)
+        val home = withBackup.logins.first { it.id == "h" }
+        inUse += mapOf("main" to 1, "second" to 0, "home" to 1)
+        assertEquals("a2", a.reclaimed(withBackup, home)?.id)
+        inUse["second"] = 1
+        assertNull(a.reclaimed(withBackup, home))
+        assertTrue(lines.any { "Home is in use by its own profile" in it && "stopping" in it }, lines.toString())
+    }
+
+    @Test fun aDropNeverMovesOntoABusyBackupLogin(): Unit = runBlocking {
+        val a = backupAccounts()
+        inUse += mapOf("main" to 1, "second" to 1, "home" to 0)
+        companionSays["home"] = true
+        assertNull(a.afterDrop(withBackup, withBackup.logins[0]))
+        companionSays["home"] = false
+        assertEquals("h", a.afterDrop(withBackup, withBackup.logins[0])?.id)
+    }
 }

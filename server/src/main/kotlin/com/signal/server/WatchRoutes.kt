@@ -35,7 +35,9 @@ fun Route.watchRoutes(companion: Companion) {
         val (source, stream) = call.watchTarget(companion, profile) ?: return@get
         log.info("Watch: ${stream.rawName} (${source.name})")
         val title = AdminChannels(companion).channelName(profile, stream.id) ?: stream.rawName
-        companion.activity.report(webKey(profile), SourceActivity.Who.WEB, "Web admin", profile, NowPlaying(source.id, SourceAccount.MAIN, PlayKind.LIVE, stream.id, title, since = System.currentTimeMillis()))
+        val playing = NowPlaying(source.id, SourceAccount.MAIN, PlayKind.LIVE, stream.id, title, since = System.currentTimeMillis())
+        companion.activity.report(webKey(profile), SourceActivity.Who.WEB, "Web admin", profile, playing)
+        companion.claims.reclaimFor(webKey(profile), playing)
         call.respond(watchStream(source, stream))
     }
     // While a channel plays, and as it stops (the dashboard's cards).

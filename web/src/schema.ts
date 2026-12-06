@@ -175,6 +175,8 @@ export const SourceView = z.object({
     providerConnections: z.number().nullable().default(null),
     expiresAt: z.number().nullable().default(null),
     status: z.string().nullable().default(null),
+    /** Backup only (PLAN §9.1 → Backup logins): another profile's own login, lent to this source. */
+    backup: z.boolean().default(false),
   })).default([]),
 });
 export const EpgSourceView = z.object({

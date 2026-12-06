@@ -147,12 +147,12 @@ export default function Sources() {
                       {s.accounts.length === 0 && "One login "}
                       {s.accounts.map((a) => (
                         <div key={a.id}>
-                          + {a.name}
+                          + {a.name}{a.backup && <span className="tag">Backup</span>}
                           {a.expiresAt ? ` · expires ${new Date(a.expiresAt * 1000).toLocaleDateString()}` : ""}
                           {a.status && a.status !== "Active" && <span className="tag">{a.status}</span>}
                         </div>
                       ))}
-                      <button className="link" onClick={() => setLogins({ source: s, accounts: s.accounts.map((a) => ({ id: a.id, name: a.name, username: a.username, password: "" })) })}>Logins</button>
+                      <button className="link" onClick={() => setLogins({ source: s, accounts: s.accounts.map((a) => ({ id: a.id, name: a.name, username: a.username, password: "", backup: a.backup })) })}>Logins</button>
                     </div>}
                   </td>
                   <td>{s.streams.toLocaleString()}</td>
@@ -206,7 +206,9 @@ export default function Sources() {
             <p className="detail">
               More subscriptions to the same server, for TVs that share a profile. Each TV plays from the login chosen in its device
               settings (Devices &amp; Profiles), or {logins.source.name}&apos;s own ({logins.source.username || "its login"}) when none is. If the
-              provider says that login is in use when the TV starts watching, it borrows one with a free stream.
+              provider says that login is in use when the TV starts watching, it borrows one with a free stream. Mark another
+              profile&apos;s own login <em>Backup only</em>: it&apos;s borrowed last, only while nothing plays on it, and handed back when that
+              profile starts watching.
             </p>
             {logins.accounts.length === 0 && <p className="detail">No other logins yet.</p>}
             {logins.accounts.map((a, i) => (
@@ -214,6 +216,7 @@ export default function Sources() {
                 <label>Name<input value={a.name} onChange={(e) => setLogin(i, { name: e.target.value })} placeholder={a.username || "Living room"} /></label>
                 <label>Username<input value={a.username} onChange={(e) => setLogin(i, { username: e.target.value })} autoComplete="off" required /></label>
                 <label>Password<input type="password" value={a.password} onChange={(e) => setLogin(i, { password: e.target.value })} autoComplete="new-password" placeholder={a.id ? "Unchanged" : ""} required={!a.id} /></label>
+                <label className="check" title="Another profile's own login: borrowed last, and given back when that profile starts watching"><input type="checkbox" checked={!!a.backup} onChange={(e) => setLogin(i, { backup: e.target.checked })} /> Backup only</label>
                 <button type="button" onClick={() => setLogins({ ...logins, accounts: logins.accounts.filter((_, j) => j !== i) })}>Remove</button>
               </div>
             ))}

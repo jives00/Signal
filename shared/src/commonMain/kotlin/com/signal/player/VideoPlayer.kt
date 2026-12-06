@@ -47,6 +47,9 @@ interface VideoPlayer {
      */
     fun configure(settings: PlayerSettings) {}
 
+    /** Stops, and shows [error] in place of the stream as if it had failed with it (PLAN §9.1 → Backup logins). */
+    fun fail(error: PlaybackError) { stop() }
+
     /** Frees the decoder and the stream connection: the app is going to the background (PLAN §4.2). */
     fun release()
 }
@@ -97,8 +100,9 @@ data class Track(val id: String, val label: String, val language: String?, val c
 
 /** Errors mapped to the messages in PLAN §4.3.3 → Errors and buffering. */
 data class PlaybackError(val kind: Kind, val detail: String? = null) {
+    /** [RECLAIMED]: this device borrowed a backup login and its owner started playing, with no other login free. */
     /** [NO_EVENT]: the provider answered a live channel with a short clip, its black, silent filler for an event it isn't carrying. */
-    enum class Kind { OFFLINE, TIMEOUT, UNSUPPORTED_FORMAT, CONNECTION_LIMIT, NOT_SENDING, NO_EVENT, UNKNOWN }
+    enum class Kind { OFFLINE, TIMEOUT, UNSUPPORTED_FORMAT, CONNECTION_LIMIT, NOT_SENDING, NO_EVENT, RECLAIMED, UNKNOWN }
 
     val message: String
         get() = when (kind) {
@@ -108,6 +112,7 @@ data class PlaybackError(val kind: Kind, val detail: String? = null) {
             Kind.CONNECTION_LIMIT -> "The provider's connection limit is reached. Stop playback on another device and try again."
             Kind.NOT_SENDING -> "The provider isn't sending anything on this channel right now"
             Kind.NO_EVENT -> "The provider isn't carrying this event right now"
+            Kind.RECLAIMED -> "This source is in use by its own profile"
             Kind.UNKNOWN -> detail ?: "Something went wrong"
         }
 }

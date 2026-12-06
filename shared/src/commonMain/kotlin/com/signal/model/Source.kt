@@ -67,7 +67,17 @@ data class Source(
 
 /** One more login to a source's server (PLAN §9.1 → Provider accounts). */
 @Serializable
-data class SourceAccount(val id: String, val name: String, val username: String, val password: String) {
+data class SourceAccount(
+    val id: String,
+    val name: String,
+    val username: String,
+    val password: String,
+    /**
+     * Backup only: another profile's own login, lent to this source (PLAN §9.1 → Backup logins). Tried
+     * last, only when the companion sees nothing playing on it, and given back when its owner starts.
+     */
+    val backup: Boolean = false,
+) {
     companion object {
         /** The source's own login. */
         const val MAIN = "main"

@@ -69,6 +69,12 @@ class FakePlayer : VideoPlayer {
     }
 
     override fun stop() { _state.value = PlaybackState() }
+    override fun fail(error: com.signal.player.PlaybackError) {
+        val request = _state.value.request
+        stop()
+        _state.value = PlaybackState(status = PlaybackState.Status.ERROR, request = request, error = error)
+    }
+
     override fun retry() { _state.value.request?.let(::play) }
     override fun selectAudioTrack(trackId: String) { _state.value = _state.value.copy(selectedAudioTrackId = trackId) }
     override fun selectSubtitleTrack(trackId: String?) { _state.value = _state.value.copy(selectedSubtitleTrackId = trackId) }

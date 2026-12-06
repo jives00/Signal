@@ -106,8 +106,16 @@ data class SyncEvent(
     val rev: Long = 0,
     /** Guide builds: the new build's time. */
     val builtAt: Long = 0,
+    /** [RECLAIM]: the source and backup login whose owner just started playing. */
+    val sourceId: String? = null,
+    val accountId: String? = null,
 ) {
     companion object {
+        /**
+         * A backup login's owner started playing on it (PLAN §9.1 → Backup logins): a device playing
+         * [sourceId] through [accountId] moves to another free login, or stops.
+         */
+        const val RECLAIM = "reclaim"
         const val HELLO = "hello"
         const val SETTINGS = "settings"
         const val GUIDE = "guide"

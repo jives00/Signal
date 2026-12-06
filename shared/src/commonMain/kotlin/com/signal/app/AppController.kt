@@ -72,7 +72,9 @@ class AppController(val platform: Platform, val log: Log) {
     val vodDetails = com.signal.data.VodDetailRepository(db, sources, platform.io, log)
     val watch = com.signal.data.WatchRepository(db, settings, platform.io)
     // Provider accounts (PLAN §9.1): which of a source's logins this TV plays from, live and on demand alike.
-    val accounts = ProviderAccounts(settings, log, platform.player.state, scope, check = { sources.accountInfo(it) })
+    // A backup login is lent only on the companion's word that nothing else plays on it; `nas` is read at call time.
+    val accounts = ProviderAccounts(settings, log, platform.player.state, scope, check = { sources.accountInfo(it) },
+        inUse = { s, login -> nas.loginInUse(s.id, login.id) })
     val vodPlayback = VodPlayback(platform.player, sources, vodDetails, watch, scope, log, accounts, saveRecording = { id, ms -> nas.saveRecordingPosition(id, ms) })
     val playback = PlaybackController(platform.player, channels, sources, settings, scope, log, linkedStreams = { linkedStreams.value }, accounts = accounts)
     // The NAS companion (PLAN §5.7): optional; the app works the same without it.
@@ -459,6 +461,7 @@ class AppController(val platform: Platform, val log: Log) {
                         com.signal.sync.SyncEvent.SETTINGS -> if (event.rev != sync.state.value.rev) syncNow()
                         com.signal.sync.SyncEvent.GUIDE -> if (!guideBuilding) installNasGuide()
                         com.signal.sync.SyncEvent.VOD -> syncVod()
+                        com.signal.sync.SyncEvent.RECLAIM -> playback.reclaim(event.sourceId ?: return@collect, event.accountId ?: return@collect)
                     }
                 }
             }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }

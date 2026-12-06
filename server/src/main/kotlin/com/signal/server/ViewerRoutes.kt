@@ -66,7 +66,9 @@ fun Route.viewerRoutes(companion: Companion) {
             val login = logins.pick(device.id, source, homeLogin(companion, device, source))
             log.info("Watch: ${device.name}: ${stream.rawName} (${source.name}, ${login.name})")
             val title = channels.channelName(device.profileId, stream.id) ?: stream.rawName
-            companion.activity.report(device.id, SourceActivity.Who.VIEWER, device.name, device.profileId, NowPlaying(source.id, login.id, PlayKind.LIVE, stream.id, title, since = now()))
+            val playing = NowPlaying(source.id, login.id, PlayKind.LIVE, stream.id, title, since = now())
+            companion.activity.report(device.id, SourceActivity.Who.VIEWER, device.name, device.profileId, playing)
+            companion.claims.reclaimFor(device.id, playing)
             call.respond(watchStream(source.withLogin(login), stream))
         }
         // Sent while a channel plays, so changing channel keeps the login in use.
@@ -117,7 +119,7 @@ class ViewerLogins(
             logins.firstOrNull { it.id == h.accountId }?.let { h.usedAt = now(); return it }
         }
         val home = logins.firstOrNull { it.id == homeId } ?: logins.first()
-        val use = if (free(source, home) == false) borrow(source, logins.filter { it.id != home.id }) ?: home else home
+        val use = if (free(source, home) == false) borrow(source, logins.filter { it.id != home.id && !it.backup }) ?: home else home
         held[deviceId] = Held(source.id, use.id, now())
         return use
     }

@@ -515,6 +515,12 @@ class ExoVideoPlayer(private val context: Context) : VideoPlayer {
         _state.value = PlaybackState()
     }
 
+    override fun fail(error: com.signal.player.PlaybackError) {
+        val request = _state.value.request
+        stop()
+        _state.value = PlaybackState(status = PlaybackState.Status.ERROR, request = request, error = error)
+    }
+
     override fun retry() {
         request?.let(::play)
     }

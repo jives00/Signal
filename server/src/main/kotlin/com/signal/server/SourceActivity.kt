@@ -48,6 +48,12 @@ class SourceActivity(private val now: () -> Long = System::currentTimeMillis, pr
         uses.computeIfPresent(key) { _, u -> if (streamId == null || u.playing.streamId == streamId) null else u }
     }
 
+    /** What's in use now, by who reported it (a device ID, or the Watch page's key). */
+    fun currentByKey(): Map<String, Use> {
+        current()
+        return HashMap(uses)
+    }
+
     /** What's in use now. A device that went quiet, by crashing or losing its network, drops out. */
     fun current(): List<Use> {
         val cutoff = now() - quietMs
@@ -117,8 +123,13 @@ class ActivityViews(
             companion.recorder.connected().map { (r, key) ->
                 key to UseView("RECORDING", "Recording", PlayKind.LIVE, r.channelName, program = r.title, since = r.startMs, recordingId = r.id)
             }
-        val seen = HashSet<String>()
-        val logins = sources.map { s -> s to s.logins.filter { seen.add(key(s, it.id)) } }
+        // One card per account, under the source that owns it: a backup login (PLAN §9.1) shows under its
+        // owner's source, not the one borrowing it, unless only the borrower lists it.
+        val owners = HashMap<String, Pair<String, String>>()
+        for (s in sources) for (l in s.logins.filter { !it.backup }) owners.putIfAbsent(key(s, l.id), s.id to l.id)
+        for (s in sources) for (l in s.logins.filter { it.backup }) owners.putIfAbsent(key(s, l.id), s.id to l.id)
+        val lenders = sources.flatMap { s -> s.logins.filter { it.backup }.map { key(s, it.id) to s.name } }.groupBy({ it.first }, { it.second })
+        val logins = sources.map { s -> s to s.logins.filter { owners[key(s, it.id)] == (s.id to it.id) } }
         val info = logins.flatMap { (s, ls) -> ls.map { l -> async { key(s, l.id) to providerCount(s, l.id) } } }.awaitAll().toMap()
         ActivityView(
             logins.map { (s, ls) ->
@@ -127,7 +138,8 @@ class ActivityViews(
                     s.id, s.name, s.connections.takeIf { s.logins.size == 1 },
                     ls.map { l ->
                         val k = key(s, l.id)
-                        LoginActivityView(l.id, l.name, info[k]?.activeConnections, info[k]?.maxConnections, placed.filter { it.first == k }.map { it.second }.sortedBy { it.since })
+                        val name = lenders[k]?.takeIf { !l.backup }?.let { "${l.name} (also a backup for ${it.joinToString()})" } ?: l.name
+                        LoginActivityView(l.id, name,info[k]?.activeConnections, info[k]?.maxConnections, placed.filter { it.first == k }.map { it.second }.sortedBy { it.since })
                     },
                 )
             },
@@ -180,8 +192,19 @@ class ActivityViews(
 fun Route.activityDeviceRoutes(companion: Companion) {
     post(NasPaths.PLAYING) {
         val device = call.device(companion) ?: return@post
-        companion.activity.report(device.id, SourceActivity.Who.TV, device.name, device.profileId, call.receive<NowPlaying>())
+        val playing = call.receive<NowPlaying>()
+        companion.activity.report(device.id, SourceActivity.Who.TV, device.name, device.profileId, playing)
+        companion.claims.reclaimFor(device.id, playing)
         call.respond(HttpStatusCode.NoContent)
+    }
+    // Backup logins (PLAN §9.1): may this device borrow that login now?
+    get(NasPaths.LOGIN_IN_USE) {
+        val device = call.device(companion) ?: return@get
+        val source = call.request.queryParameters["source"]
+        val account = call.request.queryParameters["account"]
+        if (source == null || account == null) return@get call.respond(HttpStatusCode.BadRequest)
+        val by = companion.claims.usedBy(source, account, except = device.id)
+        call.respond(com.signal.nas.LoginUse(by != null, by))
     }
 }
 
@@ -189,4 +212,51 @@ fun Route.activityDeviceRoutes(companion: Companion) {
 fun Route.activityAdminRoutes(companion: Companion) {
     val views = ActivityViews(companion, AdminChannels(companion), { companion.catalog.accountInfo(it) })
     get("/activity") { call.respond(views.view()) }
+}
+
+/**
+ * Backup logins (PLAN §9.1): a source may list another profile's own login as a backup. A TV borrows it
+ * only when nothing here plays on its account, and gives it back when the owner starts. Accounts are
+ * matched by provider username, as on the dashboard.
+ */
+class LoginClaims(private val companion: Companion) {
+    private fun sources(): List<Source> = AdminView(companion.sync.liveItems(), SyncService.MAIN).sources.map { it.first }
+
+    private fun key(source: Source, login: com.signal.model.SourceAccount): String =
+        if (source.kind != SourceKind.XTREAM) source.id else source.withLogin(login).username
+
+    private fun keyOf(sources: List<Source>, sourceId: String?, accountId: String?): String? {
+        val source = sources.firstOrNull { it.id == sourceId } ?: return null
+        val login = source.logins.firstOrNull { it.id == accountId } ?: source.logins.first()
+        return key(source, login)
+    }
+
+    /** Who else plays through [accountId]'s account of [sourceId], leaving out [except]'s own use; null when no one. */
+    fun usedBy(sourceId: String, accountId: String, except: String): String? {
+        val sources = sources()
+        val k = keyOf(sources, sourceId, accountId) ?: return null
+        companion.activity.currentByKey().entries.firstOrNull { (who, u) -> who != except && keyOf(sources, u.playing.sourceId, u.playing.accountId) == k }
+            ?.let { return it.value.name }
+        return companion.recorder.connected().firstOrNull { it.second == k }?.let { "Recording" }
+    }
+
+    /**
+     * [reporter] started [playing] on a login that isn't a backup: anyone borrowing the same account as a
+     * backup login is told to give it back.
+     */
+    fun reclaimFor(reporter: String, playing: NowPlaying) {
+        if (playing.sourceId == null) return
+        val sources = sources()
+        val source = sources.firstOrNull { it.id == playing.sourceId } ?: return
+        val login = source.logins.firstOrNull { it.id == playing.accountId } ?: source.logins.first()
+        if (login.backup) return
+        val k = key(source, login)
+        for ((who, u) in companion.activity.currentByKey()) {
+            if (who == reporter) continue
+            val s = sources.firstOrNull { it.id == u.playing.sourceId } ?: continue
+            val l = s.logins.firstOrNull { it.id == u.playing.accountId } ?: continue
+            if (!l.backup || key(s, l) != k) continue
+            companion.events.tryEmit(com.signal.sync.SyncEvent(com.signal.sync.SyncEvent.RECLAIM, sourceId = s.id, accountId = l.id))
+        }
+    }
 }

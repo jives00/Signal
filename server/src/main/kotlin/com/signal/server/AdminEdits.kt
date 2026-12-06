@@ -353,6 +353,7 @@ class AdminEdits(private val companion: Companion) {
                 name = a.name.trim().ifEmpty { a.username.trim() }.take(100),
                 username = a.username.trim(),
                 password = password,
+                backup = a.backup,
             )
         }
         val batch = Batch(v)

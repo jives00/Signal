@@ -18,7 +18,16 @@ object NasPaths {
     const val LOGS = "/device/logs"
     /** POST [NowPlaying] with the device's key: what it plays from a source, for the dashboard (source-activity.md). */
     const val PLAYING = "/device/playing"
+    /**
+     * GET `?source=&account=` with the device's key → [LoginUse]: whether anything else the companion
+     * knows of plays through that login's account now (PLAN §9.1 → Backup logins).
+     */
+    const val LOGIN_IN_USE = "/device/logins/in-use"
 }
+
+/** Whether a login's account is in use by another device, the viewer, the Watch page or a recording. */
+@Serializable
+data class LoginUse(val inUse: Boolean, val by: String? = null)
 
 /**
  * What a device is playing from a source, sent when it changes and every minute while it plays.
