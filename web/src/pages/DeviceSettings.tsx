@@ -69,8 +69,8 @@ export default function DeviceSettings({ device, onClose }: { device: Device; on
       <div className="row heading">
         <h2>{device.name}: device settings</h2>
         <span className="spacer" />
-        {/* The last logs the TV sent: Settings → About & updates → Send logs on the TV. */}
-        {!viewer && <a className="link" href={`/api/devices/${encodeURIComponent(device.id)}/logs`} title="The last logs this TV sent from Settings → About & updates → Send logs">Logs</a>}
+        {/* The last logs the TV sent (Settings → About & updates → Send logs), or a viewer's playback log, which it sends as it plays. */}
+        <a className="link" href={`/api/devices/${encodeURIComponent(device.id)}/logs`} title={viewer ? "This viewer's playback log: tunes, stalls and download rates, sent as it plays" : "The last logs this TV sent from Settings → About & updates → Send logs"}>Logs</a>
         <button className="link" onClick={onClose}>Close</button>
       </div>
       {settings && <>

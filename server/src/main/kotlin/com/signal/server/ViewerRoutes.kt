@@ -10,6 +10,7 @@ import com.signal.parse.XtreamParser
 import com.signal.sync.SyncScope
 import com.signal.sync.SyncType
 import com.signal.sync.str
+import io.ktor.server.request.receiveText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
@@ -78,6 +79,16 @@ fun Route.viewerRoutes(companion: Companion) {
             companion.activity.seen(device.id)
             call.respond(HttpStatusCode.NoContent)
         }
+        // The viewer's playback log (web-player.md → Logs): lines it batches up, appended to the device's
+        // log file, the one the web admin's device settings download, like a TV's Send logs. Kept short:
+        // past MAX_VIEWER_LOG_BYTES, the oldest half goes.
+        post("/log") {
+            val device = call.device(companion) ?: return@post
+            val text = call.receiveText()
+            if (text.length > MAX_VIEWER_POST_CHARS) return@post call.respond(HttpStatusCode.PayloadTooLarge)
+            appendViewerLog(deviceLogFile(companion, device.id), device.name, call.request.headers["User-Agent"], text)
+            call.respond(HttpStatusCode.NoContent)
+        }
         // Sent as the page stops a channel. Naming it means a stop that lands after the next channel's start is ignored.
         post("/stopped") {
             val device = call.device(companion) ?: return@post
@@ -85,6 +96,21 @@ fun Route.viewerRoutes(companion: Companion) {
             call.respond(HttpStatusCode.NoContent)
         }
     }
+}
+
+private const val MAX_VIEWER_POST_CHARS = 64_000
+internal const val MAX_VIEWER_LOG_BYTES = 1_000_000L
+
+/** Appends a viewer's [lines] to its log [file], with a header first; past the cap the oldest half goes. */
+@Synchronized
+internal fun appendViewerLog(file: java.io.File, name: String, userAgent: String?, lines: String) {
+    file.parentFile.mkdirs()
+    val body = lines.trimEnd('\n') + "\n"
+    if (!file.exists() || file.length() > MAX_VIEWER_LOG_BYTES) {
+        val kept = if (file.exists()) file.readText().let { it.substring(it.length / 2).substringAfter('\n') } else ""
+        file.writeText("Signal viewer · $name\n${userAgent ?: "unknown browser"}\n\n$kept")
+    }
+    file.appendText(body)
 }
 
 /** The account ID the device setting source_accounts gives [device] for [source], if any. */

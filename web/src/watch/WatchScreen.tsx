@@ -2,6 +2,7 @@ import Hls, { type ErrorData } from "hls.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { z } from "zod";
 import type { ChannelRow, GroupView, GroupsView, ListsView, WatchStream } from "../schema";
+import { LogBatcher, PlaybackLog } from "./playbackLog";
 
 /** Where the screen gets its data: the web admin asks by profile, a viewer by its device key. */
 export interface WatchApi {
@@ -14,6 +15,8 @@ export interface WatchApi {
   playing?(): void;
   /** Called as a channel stops: changing channel, leaving the page or closing it. */
   stopped?(streamId: string): void;
+  /** The viewer's playback log (playbackLog.ts): batched lines for the companion to keep. */
+  log?(text: string): void;
 }
 
 // localStorage can refuse (private windows); the choice then just isn't remembered.
@@ -130,6 +133,18 @@ function Player({ channel, api, onStep }: { channel: ChannelRow | null; api: Wat
   const [detail, setDetail] = useState<ChannelRow | null>(null);
   const [attempt, setAttempt] = useState(0);
 
+  // The viewer's playback log: one batcher for as long as the player is on screen (WatchApi.log).
+  const log = useRef<PlaybackLog | null>(null);
+  useEffect(() => {
+    const send = api.log;
+    if (!send) return;
+    const batcher = new LogBatcher((text) => send(text));
+    log.current = new PlaybackLog(batcher.add);
+    const flush = () => { log.current?.end(); batcher.flush(); };
+    window.addEventListener("pagehide", flush);
+    return () => { window.removeEventListener("pagehide", flush); log.current?.end(); log.current = null; batcher.close(); };
+  }, [api]);
+
   // One player per channel: a channel change destroys the old one first, so the browser never holds two of the provider's connections.
   useEffect(() => {
     const el = video.current;
@@ -137,7 +152,7 @@ function Player({ channel, api, onStep }: { channel: ChannelRow | null; api: Wat
     let live = true;
     let hls: Hls | null = null;
     setStatus("Tuning…"); setFailed(false); setNote(null);
-    const fail = (message: string) => { if (live) { setStatus(message); setFailed(true); } };
+    const fail = (message: string) => { if (live) { setStatus(message); setFailed(true); log.current?.error(message); } };
     const play = () => el.play().catch((e: DOMException) => {
       // Autoplay with sound needs a click on the page; the channel list is one, but a reload isn't.
       if (e.name === "NotAllowedError") { el.muted = true; el.play().catch(() => undefined); }
@@ -148,6 +163,9 @@ function Player({ channel, api, onStep }: { channel: ChannelRow | null; api: Wat
       if (!w.hls) return fail("This channel isn't HLS, and browsers only play HLS.");
       if (Hls.isSupported()) {
         hls = new Hls({ manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 2 });
+        log.current?.begin(channel.name, "hls.js");
+        hls.on(Hls.Events.FRAG_LOADED, (_e, data) => log.current?.loaded(data.frag.stats.loaded));
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_e, data) => { const l = hls?.levels[data.level]; log.current?.level(l?.height, l?.bitrate); });
         let recovered = false;
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
@@ -161,15 +179,17 @@ function Player({ channel, api, onStep }: { channel: ChannelRow | null; api: Wat
         play();
       } else if (el.canPlayType("application/vnd.apple.mpegurl")) {
         el.src = w.url; // Safari plays HLS itself.
+        log.current?.begin(channel.name, "Safari's own HLS");
         play();
       } else fail("This browser can't play HLS.");
     }).catch((e: Error) => fail(e.message));
-    const onPlaying = () => { if (live) setStatus(null); };
-    const onWaiting = () => { if (live) setStatus("Buffering…"); };
+    const onPlaying = () => { if (live) { setStatus(null); log.current?.playing(); } };
+    const onWaiting = () => { if (live) { setStatus("Buffering…"); log.current?.waiting(); } };
     el.addEventListener("playing", onPlaying);
     el.addEventListener("waiting", onWaiting);
     let told = false;
     const stop = () => {
+      log.current?.end();
       hls?.destroy(); hls = null; el.removeAttribute("src"); el.load();
       if (!told) { told = true; api.stopped?.(channel.streamId); }
     };

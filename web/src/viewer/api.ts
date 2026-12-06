@@ -102,5 +102,6 @@ export function viewerApi(key: string, onForgotten: () => void): WatchApi {
     stream: (id) => read(S.WatchStream, `/viewer/watch/${enc(id)}`),
     playing: () => { call("/viewer/playing", { method: "POST" }).catch(() => undefined); },
     stopped: (id) => { void fetch(`/viewer/stopped?stream=${enc(id)}`, { method: "POST", keepalive: true, headers: { Authorization: `Bearer ${key}` } }).catch(() => undefined); },
+    log: (text) => { void fetch("/viewer/log", { method: "POST", keepalive: true, headers: { Authorization: `Bearer ${key}`, "Content-Type": "text/plain" }, body: text }).catch(() => undefined); },
   };
 }

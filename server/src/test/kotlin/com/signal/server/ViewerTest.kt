@@ -7,6 +7,8 @@ import com.signal.nas.PairRequest
 import com.signal.parse.XtreamParser
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -112,5 +114,30 @@ class ViewerTest {
         time += 61_000
         logins.pick("d", source, "b")
         assertTrue(counts.asked > asked)
+    }
+
+    // ---- Playback log (web-player.md → Logs) ----
+
+    @Test fun theViewersLogLinesLandInItsDeviceLog() = testApplication {
+        val companion = companion(viewerPort = 80)
+        val key = paired(companion)
+        application { signalModule(companion) }
+        val post = { text: String -> runBlocking { client.post("/viewer/log") { header(HttpHeaders.Authorization, "Bearer $key"); header(HttpHeaders.UserAgent, "iPhone Safari"); setBody(text) }.status } }
+        assertEquals(HttpStatusCode.Unauthorized, runBlocking { client.post("/viewer/log") { setBody("x") }.status })
+        assertEquals(HttpStatusCode.NoContent, post("t1 Tune Fox 32"))
+        assertEquals(HttpStatusCode.NoContent, post("t2 Stall: buffering\n"))
+        val text = deviceLogFile(companion, devices.all().single().id).readText()
+        assertEquals("Signal viewer · Phone\niPhone Safari\n\nt1 Tune Fox 32\nt2 Stall: buffering\n", text)
+    }
+
+    @Test fun aLongViewerLogDropsItsOldestHalf() {
+        val file = Files.createTempDirectory("viewer-log").resolve("d.txt").toFile()
+        repeat(3) { appendViewerLog(file, "Phone", null, "x".repeat(400_000) + " old $it") }
+        appendViewerLog(file, "Phone", null, "newest")
+        val text = file.readText()
+        assertTrue(text.startsWith("Signal viewer · Phone\n"))
+        assertTrue(text.length < MAX_VIEWER_LOG_BYTES, "${text.length}")
+        assertTrue(text.endsWith("newest\n"))
+        assertFalse(text.contains("old 0"))
     }
 }
